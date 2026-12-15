@@ -191,6 +191,7 @@ static void printKey6(const byte k[6]) {
 static inline uint8_t sectorFirstBlock(uint8_t sector) { return sector * 4; }
 
 // ---- Печать 16 байт блока ----
+// Форматирует 16 байт блока одной строкой; метку не опрашивает.
 static void printBlock16(const byte *b) {
   for (int i=0;i<16;i++) {
     if (b[i] < 0x10) Serial.print('0');
@@ -245,6 +246,7 @@ static bool authBlockAny(uint8_t block, bool& outUsedA) {
 
 
 // Чтение блока (16 байт) после успешной аутентификации
+// Читает один блок после выполненной аутентификации. На успехе заполняет 16 байт out16.
 static bool readBlock(uint8_t block, byte *out16) {
   byte len = 18; // библиотека просит буфер >= 18
   MFRC522::StatusCode st = rfid.MIFARE_Read(block, out16, &len);
@@ -269,6 +271,7 @@ static bool authSectorAny(uint8_t sector, const char*& outUsedKeyName, bool& out
   return false;
 }
 
+// Повторно выбирает метку после сбоя связи. Возвращает true при успешном выборе.
 static bool recoverAndReselect(uint8_t tries = 6, uint16_t waitMs = 6) {
   // Снять любые «залипшие» состояния
   rfid.PCD_StopCrypto1();
@@ -366,10 +369,12 @@ static void cmdReadSector(const String& args) {
 
 
 
+// Отдельная секция специализированной диагностики; обычный обмен с GUI см. в processLine().
 // ------------------ Magic UID check ------------------
 // Статус «мягкой» проверки
 enum class MagicCheck : uint8_t { UNKNOWN, PROBABLY_NO, POSSIBLE };
 
+// Выводит уже полученный диагностический результат; сам считыватель не опрашивает.
 static void printMagicCheck(MagicCheck mc) {
   switch (mc) {
     case MagicCheck::UNKNOWN:     Serial.println(F("MagicUID: UNKNOWN")); break;
@@ -803,10 +808,12 @@ static const TrPerm TR_MAP[8] = {
 struct AccessTriplet { uint8_t C1, C2, C3; };
 struct AccessDecoded  { AccessTriplet blk[4]; bool inversionsOK; bool invertOK;};
 
+// Возвращает значение одного бита: всегда 0 или 1.
 static inline uint8_t getb(uint8_t v, uint8_t pos) {
   return (uint8_t)((v >> pos) & 0x01);
 }
 
+// Раскладывает три байта прав доступа на наборы C1/C2/C3 для вывода.
 static AccessDecoded decodeAccessBits(const byte ab[3]) {
   AccessDecoded d{};
   uint8_t b6 = ab[0], b7 = ab[1], b8 = ab[2];
@@ -843,10 +850,12 @@ static AccessDecoded decodeAccessBits(const byte ab[3]) {
   return d;
 }
 
+// Собирает C1/C2/C3 в индекс от 0 до 7 для таблицы прав доступа.
 static uint8_t packC(const AccessTriplet& t) {
   return (uint8_t)( (t.C1<<2) | (t.C2<<1) | (t.C3) ); // C1C2C3 как двоичное число
 }
 
+// Печатает одну строку с правами доступа для блока данных.
 static void printDataPermLine(uint8_t blkIdx, const DataPerm& p) {
   Serial.print(F("  B")); Serial.print(blkIdx);
   Serial.print(F(": R="));  Serial.print(p.r);
@@ -856,6 +865,7 @@ static void printDataPermLine(uint8_t blkIdx, const DataPerm& p) {
   Serial.println(F("]"));
 }
 
+// Печатает описание прав доступа для служебного блока сектора.
 static void printTrailerPermLine(const TrPerm& t) {
   Serial.print(F("  TR: KeyA[r=")); Serial.print(t.KA_r); Serial.print(F(" w=")); Serial.print(t.KA_w); Serial.println(F("]"));
   Serial.print(F("      AB  [r=")); Serial.print(t.AB_r); Serial.print(F(" w=")); Serial.print(t.AB_w); Serial.println(F("]"));
@@ -865,6 +875,7 @@ static void printTrailerPermLine(const TrPerm& t) {
 }
 
 
+// Выводит уже декодированные тройки битов и их текстовую расшифровку.
 static void printAccessTriplets(const AccessDecoded& d) {
   Serial.print(F("Perms C-bits: "));
   for (int i=0;i<4;i++) {
@@ -1076,6 +1087,7 @@ static void cmdPrintPermsAll2() {
 }
 
 // parse helpers
+// Преобразует один HEX-символ в число; для недопустимого символа возвращает -1.
 static int hexNib(char c){
   if(c>='0'&&c<='9') return c-'0';
   if(c>='A'&&c<='F') return 10+(c-'A');
@@ -1148,6 +1160,7 @@ static void cmdKeysClear() {
 }
 
 // Преобразование номера блока -> номер сектора
+// Определяет сектор по абсолютному номеру блока с учётом размера секторов Classic.
 static uint8_t blockToSector(uint16_t blk) {
   MFRC522::PICC_Type t = rfid.PICC_GetType(rfid.uid.sak);
 
@@ -1506,6 +1519,7 @@ static void cmdWriteUID() {
   else                        Serial.println(F("ERR WUID write"));
 }
 
+// Обрабатывает запрос на восстановление связи с меткой и сообщает статус по Serial.
 static void cmdRecover() {
   bool ok = recoverAndReselect();
   if (ok) {
