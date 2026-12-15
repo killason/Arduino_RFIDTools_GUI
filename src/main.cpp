@@ -118,10 +118,8 @@ static void printKey6(const byte k[6]) {
 }
 
 
-static inline uint8_t sectorFirstBlock(uint8_t sector) { return sector * 4; } // Classic 1K
-
-// ---- Вспомог: абсолютный номер блока из сектора/индекса ----
-static inline uint8_t sectorToFirstBlock(uint8_t sector) { return sector * 4; } // для Classic 1K
+// MIFARE Classic 1K: в секторе четыре блока, нумерация с нуля.
+static inline uint8_t sectorFirstBlock(uint8_t sector) { return sector * 4; }
 
 // ---- Печать 16 байт блока ----
 static void printBlock16(const byte *b) {
@@ -226,25 +224,6 @@ static bool recoverAndReselect(uint8_t tries = 6, uint16_t waitMs = 6) {
 
 
 
-// ------------------ Имена типов PICC ------------------
-static const __FlashStringHelper* piccTypeToName(MFRC522::PICC_Type type) {
-  switch (type) {
-    case MFRC522::PICC_TYPE_MIFARE_MINI:     return F("MIFARE Mini");
-    case MFRC522::PICC_TYPE_MIFARE_1K:       return F("MIFARE Classic 1K");
-    case MFRC522::PICC_TYPE_MIFARE_4K:       return F("MIFARE Classic 4K");
-    case MFRC522::PICC_TYPE_MIFARE_UL:       return F("MIFARE Ultralight");
-    case MFRC522::PICC_TYPE_MIFARE_PLUS:     return F("MIFARE Plus");
-    case MFRC522::PICC_TYPE_MIFARE_DESFIRE:  return F("MIFARE DESFire");
-    case MFRC522::PICC_TYPE_TNP3XXX:         return F("MIFARE TNP3xxx");
-    case MFRC522::PICC_TYPE_ISO_14443_4:     return F("ISO 14443-4");
-    case MFRC522::PICC_TYPE_ISO_18092:       return F("FeliCa (ISO 18092)");
-    case MFRC522::PICC_TYPE_NOT_COMPLETE:    return F("Not complete");
-    default:                                 return F("Unknown");
-  }
-}
-
-
-
 static bool ensureCardAndUid() {
   if (!rfid.PICC_IsNewCardPresent() || !rfid.PICC_ReadCardSerial()) {
     Serial.println(F("ERR NoCard"));
@@ -285,7 +264,7 @@ static void cmdReadSector(const String& args) {
 
   if (!ensureCardAndUid()) return;
 
-  uint8_t firstBlk = sectorToFirstBlock((uint8_t)sec);
+  uint8_t firstBlk = sectorFirstBlock((uint8_t)sec);
 
   // Аутентифицируемся по первому блоку сектора (подходит для всего сектора)
   bool usedKeyA = true;
@@ -563,9 +542,26 @@ static MagicCheck softCheckMagicUID(const MFRC522::Uid& uid, MFRC522::PICC_Type 
   return MagicCheck::PROBABLY_NO;
 }
 
-// ------------------ Команды ------------------
+// ------------------ Идентификация метки ------------------
 
-// I: краткая идентификация (без ATQA)
+// ------------------ Имена типов PICC ------------------
+static const __FlashStringHelper* piccTypeToName(MFRC522::PICC_Type type) {
+  switch (type) {
+    case MFRC522::PICC_TYPE_MIFARE_MINI:     return F("MIFARE Mini");
+    case MFRC522::PICC_TYPE_MIFARE_1K:       return F("MIFARE Classic 1K");
+    case MFRC522::PICC_TYPE_MIFARE_4K:       return F("MIFARE Classic 4K");
+    case MFRC522::PICC_TYPE_MIFARE_UL:       return F("MIFARE Ultralight");
+    case MFRC522::PICC_TYPE_MIFARE_PLUS:     return F("MIFARE Plus");
+    case MFRC522::PICC_TYPE_MIFARE_DESFIRE:  return F("MIFARE DESFire");
+    case MFRC522::PICC_TYPE_TNP3XXX:         return F("MIFARE TNP3xxx");
+    case MFRC522::PICC_TYPE_ISO_14443_4:     return F("ISO 14443-4");
+    case MFRC522::PICC_TYPE_ISO_18092:       return F("FeliCa (ISO 18092)");
+    case MFRC522::PICC_TYPE_NOT_COMPLETE:    return F("Not complete");
+    default:                                 return F("Unknown");
+  }
+}
+
+// I: краткая идентификация (без ATQA). Порядок и текст полей читает GUI.
 static void cmdIdentify() {
   if (!rfid.PICC_IsNewCardPresent() || !rfid.PICC_ReadCardSerial()) {
     Serial.println(F("ERR NoCard"));
@@ -1553,6 +1549,7 @@ void setup() {
   keysResetDefaults();
 }
 
+// Собираем строки команд по LF; CR от терминалов с CRLF пропускаем.
 void loop() {
   while (Serial.available()) {
     char c = (char)Serial.read();
@@ -1562,6 +1559,7 @@ void loop() {
       inbuf = "";
     } else {
       inbuf += c;
+      // Сбрасываем накопленный текст, если строка превысила прежний предел.
       if (inbuf.length() > 128) inbuf = "";
     }
   }
