@@ -8,12 +8,77 @@ static const uint8_t PIN_RST = 9;  // RST на RC522
 
 MFRC522 rfid(PIN_SS, PIN_RST);
 
+/*
+ * Порядок чтения файла:
+ * 1. Пины и вход в прошивку: setup() и loop().
+ * 2. Общие утилиты: форматирование вывода и разбор аргументов.
+ * 3. Обработчики операций с меткой и их вспомогательные функции.
+ * 4. Диспетчер команд Serial: processLine().
+ */
+
+// ------------------ Вход в прошивку ------------------
+// Только объявления функций, нужных setup() и loop() до их определений ниже.
+static void keysResetDefaults();
+static void processLine(const String& line);
+static String inbuf; // Незавершённая строка, полученная из Serial.
+
+// Поднимает Serial и SPI, затем запускает считыватель и печатает версию для GUI.
+void setup() {
+  Serial.begin(115200);
+  while (!Serial) { ; }
+
+  SPI.begin();
+  rfid.PCD_Init();
+
+  Serial.println(F("OK VERSION 1.0.0"));
+  Serial.println(F("  I  - Identify (UID/SAK/Type + soft magic-check)"));
+  Serial.println(F("  D  - Diagnostic (UID/UID size/ATQA/SAK/Type + magic-check)"));
+  Serial.println(F("  M  - Magic test (multi-variant backdoor check)"));
+  Serial.println(F("  M2 - Magic test Gen2 (safe WRITE same Block0)"));
+  Serial.println(F("  R  - Read full dump (0..15) with C-bits"));
+  Serial.println(F("  R2 - Read full dump + semantic permissions"));
+  Serial.println(F("  P  - Print permissions (C-bits) for all sectors"));
+  Serial.println(F("  P2 - Print semantic permissions for all sectors"));
+  Serial.println(F("  RB <blk>  - Read block (0..63)"));
+  Serial.println(F("  RS <sec>  - Read sector (0..15)"));
+  Serial.println(F("  KS   - Show key slots"));
+  Serial.println(F("  KF i HEX12 - Fill slot i with 12 hex"));
+  Serial.println(F("  KCLR - Reset key slots to defaults"));
+  Serial.println(F("  WB <blk> <32HEX> - Write data block if allowed by C-bits"));
+  Serial.println(F("  KLOAD COMMON - Load common keys to slots"));
+  Serial.println(F("  KSCAN - Try all sectors and report working slots (A/B)"));
+  Serial.println(F("  WT <sec> <KA|-> <AB|-> <GP|-> <KB|->  - Write sector trailer (safe)"));
+  Serial.println(F("  WUID <8hex> [KEEP|MANUF <22hex>|ZERO] - Write UID, BCC auto"));
+  Serial.println(F("  RECOVER  - Reset RF & reselect card (fixes NoCard after ops)"));
+  Serial.println();
+
+  keysResetDefaults();
+}
+
+// Собираем строки команд по LF; CR от терминалов с CRLF пропускаем.
+void loop() {
+  while (Serial.available()) {
+    char c = (char)Serial.read();
+    if (c == '\r') continue;
+    if (c == '\n') {
+      processLine(inbuf);
+      inbuf = "";
+    } else {
+      inbuf += c;
+      // Сбрасываем накопленный текст, если строка превысила прежний предел.
+      if (inbuf.length() > 128) inbuf = "";
+    }
+  }
+}
+
 // ------------------ Утилиты печати ------------------
+// Печатает один байт как две шестнадцатеричные цифры с ведущим нулём.
 static void printHexByte(uint8_t b) {
   if (b < 0x10) Serial.print('0');
   Serial.print(b, HEX);
 }
 
+// Печатает байты через разделитель, без разделителя после последнего байта.
 static void printHexArray(const uint8_t* data, size_t len, char sep=' ') {
   for (size_t i = 0; i < len; i++) {
     printHexByte(data[i]);
@@ -25,10 +90,13 @@ static void printHexArray(const uint8_t* data, size_t len, char sep=' ') {
 static String gArgLine;
 static size_t gArgPos = 0;
 
+// Разделители, которые распознаёт парсер аргументов Serial.
 static inline bool isSpaceCh(char c){ return c==' '||c=='\t'||c=='\r'||c=='\n'; }
 
+// Запоминает аргументы новой команды и сбрасывает позицию разбора.
 static void setArgLine(const String& s){ gArgLine = s; gArgPos = 0; }
 
+// Пропускает разделители и возвращает очередное слово; пустая строка означает конец.
 static String nextToken(){
   while (gArgPos < gArgLine.length() && isSpaceCh(gArgLine[gArgPos])) gArgPos++;
   size_t start = gArgPos;
@@ -37,6 +105,7 @@ static String nextToken(){
   return gArgLine.substring(start, gArgPos);
 }
 
+// Возвращает оставшийся текст после разделителей, не дробя его на слова.
 static String restOfLine(){
   while (gArgPos < gArgLine.length() && isSpaceCh(gArgLine[gArgPos])) gArgPos++;
   if (gArgPos >= gArgLine.length()) return String("");
@@ -224,6 +293,7 @@ static bool recoverAndReselect(uint8_t tries = 6, uint16_t waitMs = 6) {
 
 
 
+// Проверяет наличие метки и читает UID; при неудаче отвечает ERR NoCard.
 static bool ensureCardAndUid() {
   if (!rfid.PICC_IsNewCardPresent() || !rfid.PICC_ReadCardSerial()) {
     Serial.println(F("ERR NoCard"));
@@ -232,6 +302,7 @@ static bool ensureCardAndUid() {
   return true;
 }
 
+// Разбирает номер блока и выводит результат чтения в существующем формате Serial.
 static void cmdReadBlock(const String& args) {
   // Парсим номер блока
   int blk = args.toInt();
@@ -258,6 +329,7 @@ static void cmdReadBlock(const String& args) {
   rfid.PCD_StopCrypto1();
 }
 
+// Разбирает номер сектора и выводит данные его блоков в существующем формате Serial.
 static void cmdReadSector(const String& args) {
   int sec = args.toInt();
   if (sec < 0 || sec > 15) { Serial.println(F("ERR Arg")); return; }
@@ -545,6 +617,7 @@ static MagicCheck softCheckMagicUID(const MFRC522::Uid& uid, MFRC522::PICC_Type 
 // ------------------ Идентификация метки ------------------
 
 // ------------------ Имена типов PICC ------------------
+// Возвращает читаемое название типа метки, сохраняя строку в памяти программы.
 static const __FlashStringHelper* piccTypeToName(MFRC522::PICC_Type type) {
   switch (type) {
     case MFRC522::PICC_TYPE_MIFARE_MINI:     return F("MIFARE Mini");
@@ -1454,9 +1527,8 @@ static void cmdRecover() {
 
 
 
-// ------------------ Парсер Serial ------------------
-static String inbuf;
-
+// ------------------ Диспетчер команд Serial ------------------
+// processLine получает одну готовую строку. Ответы составляют протокол с GUI.
 static void processLine(const String& line) {
   String cmd = line; cmd.trim();
 
@@ -1514,53 +1586,5 @@ static void processLine(const String& line) {
     // ignore
   } else {
     Serial.println(F("ERR UnknownCmd"));
-  }
-}
-
-void setup() {
-  Serial.begin(115200);
-  while (!Serial) { ; }
-
-  SPI.begin();
-  rfid.PCD_Init();
-
-  Serial.println(F("OK VERSION 1.0.0"));
-  Serial.println(F("  I  - Identify (UID/SAK/Type + soft magic-check)"));
-  Serial.println(F("  D  - Diagnostic (UID/UID size/ATQA/SAK/Type + magic-check)"));
-  Serial.println(F("  M  - Magic test (multi-variant backdoor check)"));
-  Serial.println(F("  M2 - Magic test Gen2 (safe WRITE same Block0)"));
-  Serial.println(F("  R  - Read full dump (0..15) with C-bits"));
-  Serial.println(F("  R2 - Read full dump + semantic permissions"));
-  Serial.println(F("  P  - Print permissions (C-bits) for all sectors"));
-  Serial.println(F("  P2 - Print semantic permissions for all sectors"));
-  Serial.println(F("  RB <blk>  - Read block (0..63)"));
-  Serial.println(F("  RS <sec>  - Read sector (0..15)"));
-  Serial.println(F("  KS   - Show key slots"));
-  Serial.println(F("  KF i HEX12 - Fill slot i with 12 hex"));
-  Serial.println(F("  KCLR - Reset key slots to defaults"));
-  Serial.println(F("  WB <blk> <32HEX> - Write data block if allowed by C-bits"));
-  Serial.println(F("  KLOAD COMMON - Load common keys to slots"));
-  Serial.println(F("  KSCAN - Try all sectors and report working slots (A/B)"));
-  Serial.println(F("  WT <sec> <KA|-> <AB|-> <GP|-> <KB|->  - Write sector trailer (safe)"));
-  Serial.println(F("  WUID <8hex> [KEEP|MANUF <22hex>|ZERO] - Write UID, BCC auto"));
-  Serial.println(F("  RECOVER  - Reset RF & reselect card (fixes NoCard after ops)"));
-  Serial.println();
-
-  keysResetDefaults();
-}
-
-// Собираем строки команд по LF; CR от терминалов с CRLF пропускаем.
-void loop() {
-  while (Serial.available()) {
-    char c = (char)Serial.read();
-    if (c == '\r') continue;
-    if (c == '\n') {
-      processLine(inbuf);
-      inbuf = "";
-    } else {
-      inbuf += c;
-      // Сбрасываем накопленный текст, если строка превысила прежний предел.
-      if (inbuf.length() > 128) inbuf = "";
-    }
   }
 }
