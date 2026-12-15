@@ -14,6 +14,11 @@ MFRC522 rfid(PIN_SS, PIN_RST);
  * 2. Общие утилиты: форматирование вывода и разбор аргументов.
  * 3. Обработчики операций с меткой и их вспомогательные функции.
  * 4. Диспетчер команд Serial: processLine().
+ *
+ * Если ищешь связь с GUI: loop() собирает команды, processLine() выбирает
+ * обработчик, а обработчик возвращает результат в Serial.
+ * Обычное чтение, диагностика, параметры доступа и операции записи
+ * отмечены отдельными заголовками ниже.
  */
 
 // ------------------ Вход в прошивку ------------------
@@ -132,6 +137,7 @@ static inline uint8_t uidBCC(const uint8_t uid4[4]) {
 
 
 
+// Хранение параметров аутентификации. Это отдельный блок от разборщика Serial.
 // ---- Редактируемые слоты ключей ----
 struct KeySlot {
   byte key[6];
@@ -370,6 +376,7 @@ static void cmdReadSector(const String& args) {
 
 
 // Отдельная секция специализированной диагностики; обычный обмен с GUI см. в processLine().
+// Граница секции: специализированные проверки меток.
 // ------------------ Magic UID check ------------------
 // Статус «мягкой» проверки
 enum class MagicCheck : uint8_t { UNKNOWN, PROBABLY_NO, POSSIBLE };
@@ -709,6 +716,7 @@ static void cmdDiagnostic() {
   Serial.println(F("OK DIAG END"));  
 }
 
+// ------------------ Дополнительная диагностика меток ------------------
 static void cmdMagicTestGen2() {
   // 0) Карта + UID
   if (!ensureCardAndUid()) return;
@@ -805,6 +813,7 @@ static const TrPerm TR_MAP[8] = {
 /*111*/ {"Never","Never","A|B","Never","Never","Never",false}
 };
 
+// ------------------ Расшифровка прав доступа для вывода ------------------
 struct AccessTriplet { uint8_t C1, C2, C3; };
 struct AccessDecoded  { AccessTriplet blk[4]; bool inversionsOK; bool invertOK;};
 
@@ -1121,6 +1130,7 @@ static bool parseHex32To16(const String& s, byte out[16]) {
 }
 
 
+// ------------------ Обработчики настроек аутентификации ------------------
 static void cmdKeysShow() {
   Serial.println(F("OK KEYS"));
   for (int s=0;s<8;s++){
@@ -1290,6 +1300,7 @@ static bool tryAuthReadTrailer(uint8_t trBlk, bool useA, int &slotOut, const cha
   return false;
 }
 
+// ------------------ Специализированная проверка аутентификации ------------------
 static void cmdKScan() {
   if (!ensureSelectedOnce()) { Serial.println(F("ERR NoCard")); return; }
 
@@ -1318,6 +1329,7 @@ static void cmdKScan() {
 
 
 
+// ------------------ Изменение служебных данных метки ------------------
 static void cmdWriteTrailer() {
   // WT <sec> <KA|-> <AB|-> <GP|-> <KB|->
   String sSec = nextToken();
@@ -1423,6 +1435,7 @@ static void cmdWriteTrailer() {
   rfid.PCD_StopCrypto1();
 }
 
+// ------------------ Изменение идентификатора метки ------------------
 static void cmdWriteUID() {
   String s = nextToken();
   if (s.length()!=8) { Serial.println(F("ERR WUID args")); return; }
