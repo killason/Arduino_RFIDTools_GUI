@@ -26,6 +26,7 @@ MFRC522 rfid(PIN_SS, PIN_RST);
 static void keysResetDefaults();
 static void processLine(const String& line);
 static String inbuf; // Незавершённая строка, полученная из Serial.
+static bool discardLongLine = false;
 
 // Поднимает Serial и SPI, затем запускает считыватель и печатает версию для GUI.
 void setup() {
@@ -66,12 +67,18 @@ void loop() {
     char c = (char)Serial.read();
     if (c == '\r') continue;
     if (c == '\n') {
-      processLine(inbuf);
+      if (discardLongLine) Serial.println(F("ERR Arg"));
+      else processLine(inbuf);
       inbuf = "";
-    } else {
-      inbuf += c;
-      // Сбрасываем накопленный текст, если строка превысила прежний предел.
-      if (inbuf.length() > 128) inbuf = "";
+      discardLongLine = false;
+    } else if (!discardLongLine) {
+      if (inbuf.length() >= 128) {
+        // Пропускаем всю длинную строку, включая её хвост, до следующего LF.
+        inbuf = "";
+        discardLongLine = true;
+      } else {
+        inbuf += c;
+      }
     }
   }
 }
@@ -311,11 +318,25 @@ static bool ensureCardAndUid() {
   return true;
 }
 
+// Принимает только непустой десятичный номер в заданном диапазоне.
+static bool parseReadIndex(const String& args, uint8_t maxIndex, uint8_t& index) {
+  if (!args.length()) return false;
+  uint16_t value = 0;
+  for (unsigned int i = 0; i < args.length(); ++i) {
+    const char ch = args[i];
+    if (ch < '0' || ch > '9') return false;
+    value = value * 10u + static_cast<unsigned int>(ch - '0');
+    if (value > maxIndex) return false;
+  }
+  index = static_cast<uint8_t>(value);
+  return true;
+}
+
 // Разбирает номер блока и выводит результат чтения в существующем формате Serial.
 static void cmdReadBlock(const String& args) {
   // Парсим номер блока
-  int blk = args.toInt();
-  if (blk < 0 || blk > 63) { Serial.println(F("ERR Arg")); return; }
+  uint8_t blk;
+  if (!parseReadIndex(args, 63, blk)) { Serial.println(F("ERR Arg")); return; }
 
   if (!ensureCardAndUid()) return;
 
@@ -340,8 +361,8 @@ static void cmdReadBlock(const String& args) {
 
 // Разбирает номер сектора и выводит данные его блоков в существующем формате Serial.
 static void cmdReadSector(const String& args) {
-  int sec = args.toInt();
-  if (sec < 0 || sec > 15) { Serial.println(F("ERR Arg")); return; }
+  uint8_t sec;
+  if (!parseReadIndex(args, 15, sec)) { Serial.println(F("ERR Arg")); return; }
 
   if (!ensureCardAndUid()) return;
 
@@ -1558,16 +1579,18 @@ static void cmdRecover() {
 // processLine получает одну готовую строку. Ответы составляют протокол с GUI.
 static void processLine(const String& line) {
   String cmd = line; cmd.trim();
+  if (!cmd.length()) return;
+  if (isSpaceCh(line[0])) {
+    // Не выполняем команду, если её начало неоднозначно.
+    Serial.println(F("ERR Arg"));
+    return;
+  }
 
-  // Разделим на команду и аргументы (через пробел)
-  String op, args;
-  int sp = cmd.indexOf(' ');
-  if (sp >= 0) { op = cmd.substring(0, sp); args = cmd.substring(sp+1); }
-  else { op = cmd; }
-
+  // Разбираем имя и аргументы один раз, из одной строки.
+  const int sp = cmd.indexOf(' ');
+  String op = sp < 0 ? cmd : cmd.substring(0, sp);
+  String args = sp < 0 ? String("") : cmd.substring(sp + 1);
   op.toUpperCase();
-
-  args = line.substring(op.length());
   args.trim();
   setArgLine(args);
 
