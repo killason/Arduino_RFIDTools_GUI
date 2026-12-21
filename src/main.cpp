@@ -203,17 +203,6 @@ static void printKey6(const byte k[6]) {
 // MIFARE Classic 1K: в секторе четыре блока, нумерация с нуля.
 static inline uint8_t sectorFirstBlock(uint8_t sector) { return sector * 4; }
 
-// ---- Печать 16 байт блока ----
-// Форматирует 16 байт блока одной строкой; метку не опрашивает.
-static void printBlock16(const byte *b) {
-  for (int i=0;i<16;i++) {
-    if (b[i] < 0x10) Serial.print('0');
-    Serial.print(b[i], HEX);
-    if (i!=15) Serial.print(' ');
-  }
-  Serial.println();
-}
-
 // Попытка аутентификации для указанного блока выбранным ключом (MFRC522::PICC_CMD_MF_AUTH_KEY_A/B)
 static bool tryAuth(uint8_t block, MFRC522::MIFARE_Key &key, bool useKeyA) {
   MFRC522::StatusCode st = rfid.PCD_Authenticate(
@@ -352,7 +341,8 @@ static void cmdReadBlock(const String& args) {
     Serial.println(F("ERR Read"));
   } else {
     Serial.print(F("OK RB ")); Serial.print(blk); Serial.print(F(": "));
-    printBlock16(data);
+    printHexArray(data, 16);
+    Serial.println();
   }
 
   rfid.PICC_HaltA();
@@ -382,7 +372,8 @@ static void cmdReadSector(const String& args) {
     byte data[18] = {0};
     if (readBlock(blk, data)) {
       Serial.print(F("Blk ")); if (blk<10) Serial.print('0'); Serial.print(blk); Serial.print(F(": "));
-      printBlock16(data);
+      printHexArray(data, 16);
+      Serial.println();
     } else {
       Serial.print(F("Blk ")); Serial.print(blk); Serial.println(F(": ERR Read"));
     }
@@ -1558,11 +1549,7 @@ static void cmdRecover() {
   bool ok = recoverAndReselect();
   if (ok) {
     Serial.print(F("OK RECOVER UID: "));
-    for (byte i=0;i<rfid.uid.size;i++){
-      if (rfid.uid.uidByte[i]<16) Serial.print('0');
-      Serial.print(rfid.uid.uidByte[i], HEX);
-      if (i!=rfid.uid.size-1) Serial.print(' ');
-    }
+    printHexArray(rfid.uid.uidByte, rfid.uid.size);
     Serial.println();
   } else {
     Serial.println(F("ERR NoCard"));
@@ -1632,8 +1619,6 @@ static void processLine(const String& line) {
     cmdWriteUID(); 
   } else if (op == "RECOVER") { 
     cmdRecover(); 
-  } else if (op.length() == 0) {
-    // ignore
   } else {
     Serial.println(F("ERR UnknownCmd"));
   }
